@@ -1,59 +1,70 @@
-const path = require("path");
 const crypto = require("crypto");
-const Database = require("better-sqlite3");
+const { Pool } = require("pg");
 const bcrypt = require("bcryptjs");
+require("dotenv").config();
 
 // Absolute path so the database file always lands in backend/, regardless of cwd.
-const db = new Database(path.join(__dirname, "tasks.sqlite"));
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  //Need this for cloud db's like AWS RDS (soon to be implemented)
+  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false} : false, });
 
-// SQLite does not enforce foreign keys unless this is enabled per connection.
-db.pragma("foreign_keys = ON");
+async function initDb() {
+  // 1. Create tables (Postgres enforces foreign keys by default—no PRAGMA needed)
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      id SERIAL PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
 
-db.exec(`
-  CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT NOT NULL UNIQUE,
-    password_hash TEXT NOT NULL,
-    created_at TEXT NOT NULL
+    CREATE TABLE IF NOT EXISTS tasks (
+      id SERIAL PRIMARY KEY,
+      title TEXT NOT NULL,
+      description TEXT,
+      completed BOOLEAN NOT NULL DEFAULT FALSE,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      due_date TIMESTAMPTZ
+    );
+  `);
+
+  //add user_id column if it doesn't exist yet
+  await pool.query(`
+    ALTER TABLE tasks
+    ADD COLUMN IF NOT EXISTS user_id INTEGER REFERENCES users(id) ON DELETE CASCADE;
+  `);
+
+  //assign any orphan tasks to a seed user
+  const { rows: countRows } = await pool.query(
+    "SELECT COUNT(*)::int AS count FROM tasks WHERE user_id IS NULL"
   );
+  const orphanCount = countRows[0].count;
 
-  CREATE TABLE IF NOT EXISTS tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    description TEXT,
-    completed INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    due_date TEXT
-  );
-`);
+  if (orphanCount > 0) {
+    const seedEmail = "default@email.com";
+    const { rows: userRows } = await pool.query(
+      "SELECT id FROM users WHERE email = $1",
+      [seedEmail]
+    );
 
-// Migration: tasks predate multi-tenancy, so add user_id to existing databases.
-const tableInfo = db.prepare("PRAGMA table_info(tasks)").all();
-const hasUserId = tableInfo.some((col) => col.name === "user_id");
+    let defaultUserId;
+    if (userRows.length === 0) {
+      // Random password: the seed account only holds legacy tasks and is not meant for login.
+      const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 10);
+      const { rows: inserted } = await pool.query(
+        "INSERT INTO users (email, password_hash) VALUES ($1, $2) RETURNING id",
+        [seedEmail, passwordHash]
+      );
+      defaultUserId = inserted[0].id;
+    } else {
+      defaultUserId = userRows[0].id;
+    }
 
-if (!hasUserId) {
-  db.exec("ALTER TABLE tasks ADD COLUMN user_id INTEGER REFERENCES users(id);");
-}
-
-// Backfill: assign pre-migration tasks to a seed user so no rows are lost or orphaned.
-const orphanCount = db
-  .prepare("SELECT COUNT(*) AS count FROM tasks WHERE user_id IS NULL")
-  .get().count;
-
-if (orphanCount > 0) {
-  const seedEmail = "default@email.com";
-  let defaultUser = db.prepare("SELECT id FROM users WHERE email = ?").get(seedEmail);
-
-  if (!defaultUser) {
-    // Random password: the seed account only holds legacy tasks and is not meant for login.
-    const passwordHash = bcrypt.hashSync(crypto.randomBytes(32).toString("hex"), 10);
-    const result = db
-      .prepare("INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?)")
-      .run(seedEmail, passwordHash, new Date().toISOString());
-    defaultUser = { id: result.lastInsertRowid };
+    await pool.query("UPDATE tasks SET user_id = $1 WHERE user_id IS NULL", [
+      defaultUserId,
+    ]);
   }
-
-  db.prepare("UPDATE tasks SET user_id = ? WHERE user_id IS NULL").run(defaultUser.id);
 }
 
-module.exports = db;
+module.exports = { pool, initDb };
