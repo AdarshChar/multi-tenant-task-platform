@@ -1,7 +1,7 @@
 const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
-const db = require("./db");
+const { pool } = require("./db");
 const { signToken, requireAuth } = require("./middleware/auth");
 const { createRateLimiter } = require("./middleware/rateLimiter");
 
@@ -34,29 +34,6 @@ function mapTaskRow(row) {
   };
 }
 
-// Prepared statements. Every task query is scoped by user_id, so a valid token
-// can never read or modify another user's rows (prevents IDOR).
-const findUserByEmail = db.prepare("SELECT * FROM users WHERE email = ?");
-const insertUser = db.prepare(
-  "INSERT INTO users (email, password_hash, created_at) VALUES (?, ?, ?)"
-);
-
-const selectUserTasks = db.prepare(
-  "SELECT * FROM tasks WHERE user_id = ? ORDER BY datetime(created_at) DESC"
-);
-const selectTaskByIdAndUser = db.prepare(
-  "SELECT * FROM tasks WHERE id = ? AND user_id = ?"
-);
-const insertTask = db.prepare(
-  "INSERT INTO tasks (title, description, completed, created_at, due_date, user_id) VALUES (?, ?, 0, ?, ?, ?)"
-);
-const updateTaskFull = db.prepare(
-  "UPDATE tasks SET title = ?, description = ?, due_date = ?, completed = ? WHERE id = ? AND user_id = ?"
-);
-const deleteTaskByIdAndUser = db.prepare(
-  "DELETE FROM tasks WHERE id = ? AND user_id = ?"
-);
-
 // Strict limit on public auth routes, keyed by IP, to slow down credential stuffing.
 const authLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -72,6 +49,7 @@ const taskLimiter = createRateLimiter({
   keyGenerator: (req) => `user:${req.user?.userId ?? req.ip}`,
   message: "Task request limit exceeded. Please wait a moment.",
 });
+
 
 app.get("/api/health", (req, res) => {
   res.json({ ok: true });
@@ -90,7 +68,15 @@ app.post("/api/auth/register", authLimiter, async (req, res) => {
   try {
     const normalizedEmail = email.toLowerCase().trim();
     const passwordHash = await bcrypt.hash(password, 10);
-    const result = insertUser.run(normalizedEmail, passwordHash, new Date().toISOString());
+    
+    const { rows } = await pool.query(
+      `INSERT INTO users (email, password_hash)
+       VALUES ($1, $2)
+       RETURNING id, email`,
+      [normalizedEmail, passwordHash]
+    );
+
+    const user = rows[0];
     const token = signToken(result.lastInsertRowid);
 
     return res.status(201).json({
@@ -113,7 +99,12 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
     return res.status(401).json({ error: "Invalid email or password" });
   }
 
-  const user = findUserByEmail.get(email.toLowerCase().trim());
+  
+  const { rows } = await pool.query(
+    "SELECT * FROM users WHERE email = $1",
+    [email.toLowerCase().trim()]
+  );
+  const user = rows[0];
   if (!user) {
     return res.status(401).json({ error: "Invalid email or password" });
   }
@@ -130,12 +121,15 @@ app.post("/api/auth/login", authLimiter, async (req, res) => {
 // Order matters: requireAuth sets req.user, which taskLimiter uses as its key.
 app.use("/api/tasks", requireAuth, taskLimiter);
 
-app.get("/api/tasks", (req, res) => {
-  const rows = selectUserTasks.all(req.user.userId);
+app.get("/api/tasks", async (req, res) => {
+  const { rows } = await pool.query(
+    "SELECT * FROM tasks WHERE user_id = $1 ORDER BY created_at DESC",
+    [req.user.userId]
+  );
   res.status(200).json(rows.map(mapTaskRow));
 });
 
-app.post("/api/tasks", (req, res) => {
+app.post("/api/tasks", async (req, res) => {
   const { title, description, dueDate } = req.body ?? {};
 
   if (!title || typeof title !== "string" || title.trim().length === 0) {
@@ -146,20 +140,23 @@ app.post("/api/tasks", (req, res) => {
     typeof dueDate === "string" && dueDate.trim() !== "" ? dueDate.trim() : null;
 
   // user_id always comes from the verified token, never from the request body.
-  const info = insertTask.run(
-    title.trim(),
-    description ?? null,
-    new Date().toISOString(),
-    formattedDueDate,
-    req.user.userId
+  const { rows } = await pool.query(
+    `INSERT INTO tasks (title, description, completed, due_date, user_id)
+     VALUES ($1, $2, FALSE, $3, $4)
+     RETURNING *`,
+     [title.trim(), description ?? null, formattedDueDate, req.user.userId]
   );
-  const row = selectTaskByIdAndUser.get(info.lastInsertRowid, req.user.userId);
-  res.status(201).json(mapTaskRow(row));
+ 
+  res.status(201).json(mapTaskRow(rows[0]));
 });
 
-app.patch("/api/tasks/:id", (req, res) => {
+app.patch("/api/tasks/:id", async (req, res) => {
   // Returns 404 (not 403) for other users' tasks, so their IDs aren't confirmed to exist.
-  const existing = selectTaskByIdAndUser.get(req.params.id, req.user.userId);
+  const { rows: existingRows } = await pool.query(
+    "SELECT * FROM tasks WHERE id = $1 AND user_id = $2",
+    [req.params.id, req.user.userId]
+  );
+  const existing = existingRows[0];
   if (!existing) {
     return res.status(404).json({ error: "Not found" });
   }
@@ -179,26 +176,32 @@ app.patch("/api/tasks/:id", (req, res) => {
   const nextCompleted =
     typeof completed === "boolean" ? (completed ? 1 : 0) : existing.completed;
 
-  updateTaskFull.run(
-    nextTitle,
-    nextDescription,
-    nextDueDate,
-    nextCompleted,
-    req.params.id,
-    req.user.userId
+  const { rows: updatedRows } = await pool.query(
+    `UPDATE tasks
+     SET title = $1, description = $2, due_date = $3, completed = $4
+     WHERE id = $5 AND user_id = $6
+     RETURNING *`,
+     [
+      nextTitle,
+      nextDescription,
+      nextDueDate,
+      nextCompleted,
+      req.params.id,
+      req.user.userId,
+     ]
   );
-  const updated = selectTaskByIdAndUser.get(req.params.id, req.user.userId);
-
-  res.status(200).json(mapTaskRow(updated));
+  res.status(200).json(mapTaskRow(updatedRows[0]));
 });
 
-app.delete("/api/tasks/:id", (req, res) => {
-  const existing = selectTaskByIdAndUser.get(req.params.id, req.user.userId);
-  if (!existing) {
+app.delete("/api/tasks/:id", async (req, res) => {
+  const result = await pool.query(
+    "DELETE FROM tasks WHERE id = $1 AND user_id = $2",
+    [req.params.id, req.user.userId]
+  );
+  if (result.rowCount === 0) {
     return res.status(404).json({ error: "Not found" });
   }
 
-  deleteTaskByIdAndUser.run(req.params.id, req.user.userId);
   res.status(204).end();
 });
 

@@ -1,6 +1,7 @@
 // backend/tests/api.test.js
 const request = require("supertest");
 const app = require("../app");
+const { pool, initDb } = require("../db");
 
 describe("Full-Stack API Integration Test Suite", () => {
     let user1Token;
@@ -16,6 +17,14 @@ describe("Full-Stack API Integration Test Suite", () => {
         email: `test_user2_${Date.now()}@example.com`,
         password: "password123",
     };
+
+    beforeAll(async () => {
+        await initDb();
+     });
+
+    afterAll(async () => {
+        await pool.end(); // Closes TCP pool so Jest exits cleanly
+    });
 
     //Authentication and token generation
 
