@@ -77,14 +77,14 @@ app.post("/api/auth/register", authLimiter, async (req, res) => {
     );
 
     const user = rows[0];
-    const token = signToken(result.lastInsertRowid);
+    const token = signToken(user.id);
 
     return res.status(201).json({
-      user: { id: result.lastInsertRowid, email: normalizedEmail },
+      user: { id: user.id, email: user.email },
       token,
     });
   } catch (err) {
-    if (err.code === "SQLITE_CONSTRAINT_UNIQUE") {
+    if (err.code === "23505") {
       return res.status(409).json({ error: "Email already registered" });
     }
     return res.status(500).json({ error: "Registration failed" });
@@ -174,7 +174,7 @@ app.patch("/api/tasks/:id", async (req, res) => {
   const nextDescription = description !== undefined ? clean(description) : existing.description;
   const nextDueDate = dueDate !== undefined ? clean(dueDate) : existing.due_date;
   const nextCompleted =
-    typeof completed === "boolean" ? (completed ? 1 : 0) : existing.completed;
+    typeof completed === "boolean" ? completed : existing.completed;
 
   const { rows: updatedRows } = await pool.query(
     `UPDATE tasks
