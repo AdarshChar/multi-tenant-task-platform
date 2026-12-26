@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import ScheduleView from "./components/ScheduleView";
 import {
   listTasks,
   createTask,
@@ -41,6 +42,9 @@ export default function App() {
   const [editTitle, setEditTitle] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editDueDate, setEditDueDate] = useState("");
+
+  //Schedule
+  const [activeTab, setActiveTab] = useState("tasks");
 
   // Load tasks whenever the user logs in. Skipped while logged out.
   useEffect(() => {
@@ -122,6 +126,16 @@ export default function App() {
       setError("Failed to update task");
     }
   }
+  
+  async function handleToggleComplete(task) {
+    try {
+      const updated = await setCompleted(task.id, !task.completed);
+      setTasks(tasks.map((t) => (t.id === task.id ? updated : t)));
+      setError("");
+    } catch {
+      setError("Failed to update task");
+    }
+  }
 
   async function handleDelete(task) {
     try {
@@ -172,7 +186,7 @@ export default function App() {
   }
 
   // Logged out: show the sign-in / register screen.
-  if (!token) {
+if (!token) {
     return (
       <div className="container auth-container">
         <h1>{isRegisterMode ? "Create Account" : "Sign In"}</h1>
@@ -214,115 +228,134 @@ export default function App() {
   return (
     <div className="container">
       <header>
-        <h1>Tasks</h1>
+        <h1>{activeTab === "tasks" ? "Tasks" : "Schedule"}</h1>
         <button type="button" onClick={handleLogout}>
           Log Out
         </button>
       </header>
       {error !== "" && <p className="error">{error}</p>}
 
-      <form className="task-form" onSubmit={handleSubmit}>
-        <input
-          type="text"
-          placeholder="Title"
-          value={title}
-          onChange={(e) => {
-            setTitle(e.target.value);
-            if (titleError) setTitleError("");
-          }}
-        />
-        {titleError !== "" && <p>{titleError}</p>}
-        <textarea
-          placeholder="Description (optional)"
-          rows={3}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-        />
-        <input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
-        <button type="submit">Add task</button>
-      </form>
+      <div className="view-tabs">
+        <button type="button" onClick={() => setActiveTab("tasks")}>
+          Tasks
+        </button>
+        <button type="button" onClick={() => setActiveTab("schedule")}>
+          Schedule
+        </button>
+      </div>
 
-      {loading && <p className="loading">Loading…</p>}
+      {activeTab === "tasks" ? (
+        <>
+          <form className="task-form" onSubmit={handleSubmit}>
+            <input
+              type="text"
+              placeholder="Title"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                if (titleError) setTitleError("");
+              }}
+            />
+            {titleError !== "" && <p>{titleError}</p>}
+            <textarea
+              placeholder="Description (optional)"
+              rows={3}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+            <input
+              type="datetime-local"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
+            />
+            <button type="submit">Add task</button>
+          </form>
 
-      {!loading && tasks.length === 0 && <p className="empty">No tasks yet.</p>}
+          {loading && <p className="loading">Loading…</p>}
 
-      <ul className="task-list">
-        {tasks.map((task) => {
-          const overdue = isOverdue(task.dueDate, task.completed);
+          {!loading && tasks.length === 0 && <p className="empty">No tasks yet.</p>}
 
-          if (editingId === task.id) {
-            return (
-              <li key={task.id}>
-                <div>
+          <ul className="task-list">
+            {tasks.map((task) => {
+              const overdue = isOverdue(task.dueDate, task.completed);
+
+              if (editingId === task.id) {
+                return (
+                  <li key={task.id}>
+                    <div>
+                      <input
+                        type="text"
+                        value={editTitle}
+                        onChange={(e) => {
+                          setEditTitle(e.target.value);
+                          if (editTitleError) setEditTitleError("");
+                        }}
+                        placeholder="Title"
+                      />
+                      {editTitleError !== "" && <p>{editTitleError}</p>}
+                      <textarea
+                        rows={2}
+                        value={editDescription}
+                        onChange={(e) => setEditDescription(e.target.value)}
+                        placeholder="Description (optional)"
+                      />
+                      <input
+                        type="datetime-local"
+                        value={editDueDate}
+                        onChange={(e) => setEditDueDate(e.target.value)}
+                      />
+                    </div>
+                    <div>
+                      <button type="button" onClick={() => handleSaveEdit(task.id)}>
+                        Save
+                      </button>
+                      <button type="button" onClick={cancelEditing}>
+                        Cancel
+                      </button>
+                    </div>
+                  </li>
+                );
+              }
+
+              return (
+                <li key={task.id} className="task-row">
                   <input
-                    type="text"
-                    value={editTitle}
-                    onChange={(e) => {
-                      setEditTitle(e.target.value);
-                      if (editTitleError) setEditTitleError("");
-                    }}
-                    placeholder="Title"
+                    type="checkbox"
+                    checked={task.completed}
+                    onChange={(e) => handleToggle(task, e)}
                   />
-                  {editTitleError !== "" && <p>{editTitleError}</p>}
-                  <textarea
-                    rows={2}
-                    value={editDescription}
-                    onChange={(e) => setEditDescription(e.target.value)}
-                    placeholder="Description (optional)"
-                  />
-                  <input
-                    type="date"
-                    value={editDueDate}
-                    onChange={(e) => setEditDueDate(e.target.value)}
-                  />
-                </div>
-                <div>
-                  <button type="button" onClick={() => handleSaveEdit(task.id)}>
-                    Save
+                  <div className="task-body">
+                    <span className={task.completed ? "task-title done" : "task-title"}>
+                      {task.title}
+                    </span>
+                    {task.description !== "" && (
+                      <p className="task-description">{task.description}</p>
+                    )}
+                    <p className="task-meta">{new Date(task.createdAt).toLocaleString()}</p>
+                    {task.dueDate && (
+                      <p className={`task-due ${overdue ? "overdue" : ""}`}>
+                        Due: {task.dueDate} {overdue && "(Overdue)"}
+                      </p>
+                    )}
+                  </div>
+                  <button type="button" onClick={() => startEditing(task)}>
+                    Edit
                   </button>
-                  <button type="button" onClick={cancelEditing}>
-                    Cancel
+                  <button
+                    type="button"
+                    className="delete-button"
+                    onClick={() => handleDelete(task)}
+                  >
+                    Delete
                   </button>
-                </div>
-              </li>
-            );
-          }
-
-          return (
-            <li key={task.id} className="task-row">
-              <input
-                type="checkbox"
-                checked={task.completed}
-                onChange={(e) => handleToggle(task, e)}
-              />
-              <div className="task-body">
-                <span className={task.completed ? "task-title done" : "task-title"}>
-                  {task.title}
-                </span>
-                {task.description !== "" && (
-                  <p className="task-description">{task.description}</p>
-                )}
-                <p className="task-meta">{new Date(task.createdAt).toLocaleString()}</p>
-                {task.dueDate && (
-                  <p className={`task-due ${overdue ? "overdue" : ""}`}>
-                    Due: {task.dueDate} {overdue && "(Overdue)"}
-                  </p>
-                )}
-              </div>
-              <button type="button" onClick={() => startEditing(task)}>
-                Edit
-              </button>
-              <button
-                type="button"
-                className="delete-button"
-                onClick={() => handleDelete(task)}
-              >
-                Delete
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : (
+        <ScheduleView tasks={tasks} onToggleComplete={handleToggleComplete} />
+      )}
     </div>
   );
 }
