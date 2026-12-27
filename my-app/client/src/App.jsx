@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import ScheduleView from "./components/ScheduleView";
+import "./App.css";
 import {
   listTasks,
   createTask,
