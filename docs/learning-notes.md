@@ -2,7 +2,7 @@
 
 These are the notes I wrote while building this project. The [README](../README.md) covers the design decisions that made it into the code; this file goes deeper into the concepts behind them, plus designs for features I've planned but haven't built yet.
 
-These are my own notes from building the project. I used Claude to organize and edit them into this format, the learning and the code are mine.
+These are my own notes from building the project, when taking the notes I paid no attention to grammar or formatting, and had a jumble of files, so I used Claude to organize and edit them into this format.
 
 ## Contents
 
