@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import ScheduleView from "./components/ScheduleView";
+import DateTimeConfirm from "./components/DateTimeConfirm";
 import "./App.css";
 import {
   listTasks,
@@ -264,11 +265,10 @@ if (!token) {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
             />
-            <input
-              type="datetime-local"
-              value={dueDate}
-              onChange={(e) => setDueDate(e.target.value)}
-            />
+              <DateTimeConfirm
+                  value={dueDate}
+                  onConfirm={(val) => setDueDate(val)}
+                />
             <button type="submit">Add task</button>
           </form>
 
@@ -300,11 +300,11 @@ if (!token) {
                         onChange={(e) => setEditDescription(e.target.value)}
                         placeholder="Description (optional)"
                       />
-                      <input
-                        type="datetime-local"
-                        value={editDueDate}
-                        onChange={(e) => setEditDueDate(e.target.value)}
-                      />
+                        <DateTimeConfirm
+                          value={editDueDate}
+                          onConfirm={(val) => setEditDueDate(val)}
+                        />
+                      
                     </div>
                     <div>
                       <button type="button" onClick={() => handleSaveEdit(task.id)}>
